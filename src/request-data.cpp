@@ -369,7 +369,7 @@ request_data_handler_response http_request_handler(url_source_request_data *requ
 		return input;
 	});
 
-	// Replace the {input} placeholder in the querystring as well
+	// Substitute the {input} template token in the query string as well
 	std::string url = request_data->url;
 	try {
 		url = env.render(url, json);
