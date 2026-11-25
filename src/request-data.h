@@ -5,6 +5,7 @@
 #include <vector>
 #include <map>
 #include <chrono>
+#include <atomic>
 
 #include <nlohmann/json.hpp>
 
@@ -135,7 +136,7 @@ struct url_source_request_data {
 		body = std::string("");
 		inputs = {};
 		sequence_number = 0;
-		ssl_verify_peer = false;
+		ssl_verify_peer = true;
 		headers = {};
 		output_type = std::string("text");
 		output_json_path = std::string("");
@@ -151,6 +152,8 @@ struct url_source_request_data {
 		post_process_regex_replace = std::string("");
 		kv_delimiter = std::string("=");
 		ws_client_wrapper = nullptr;
+		is_websocket = false;
+		ws_connected = false;
 	}
 };
 
@@ -163,7 +166,7 @@ struct request_data_handler_response {
 	std::map<std::string, std::string> key_value_pairs;
 	std::map<std::string, std::string> headers;
 	int status_code = URL_SOURCE_REQUEST_SUCCESS;
-	long http_status_code;
+	long http_status_code = 0;
 	std::string status_message;
 	std::string error_message;
 	std::string request_url;
@@ -177,7 +180,8 @@ class Environment;
 void prepare_inja_env(inja::Environment *env, url_source_request_data *request_data,
 		      request_data_handler_response &response, nlohmann::json &json);
 
-struct request_data_handler_response request_data_handler(url_source_request_data *request_data);
+struct request_data_handler_response request_data_handler(url_source_request_data *request_data,
+						 const std::atomic<bool> *running = nullptr);
 
 std::string serialize_request_data(url_source_request_data *request_data);
 

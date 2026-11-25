@@ -23,7 +23,9 @@ void curl_loop(struct url_source_data *usd)
 
 		// Send the request
 		struct request_data_handler_response response =
-			request_data_handler(&(usd->request_data));
+			request_data_handler(&(usd->request_data), &usd->curl_thread_run);
+		if (!usd->curl_thread_run)
+			break;
 		if (response.status_code != URL_SOURCE_REQUEST_SUCCESS) {
 			if (response.status_code != URL_SOURCE_REQUEST_BENIGN_ERROR_CODE) {
 				obs_log(LOG_INFO, "Failed to send request: %s",
@@ -46,7 +48,8 @@ void curl_loop(struct url_source_data *usd)
 			std::unique_lock<std::mutex> lock(usd->curl_mutex);
 			// Sleep for n ns as per the update timer for the remaining time
 			usd->curl_thread_cv.wait_for(lock,
-						     std::chrono::milliseconds(sleep_time_ms));
+						     std::chrono::milliseconds(sleep_time_ms),
+						     [usd] { return !usd->curl_thread_run.load(); });
 		}
 	}
 	obs_log(LOG_INFO, "Stopping URL Source thread");
@@ -54,10 +57,6 @@ void curl_loop(struct url_source_data *usd)
 
 void stop_and_join_curl_thread(struct url_source_data *usd)
 {
-	if (!usd->curl_thread_run) {
-		// Thread is already stopped
-		return;
-	}
 	usd->curl_thread_run = false;
 	usd->curl_thread_cv.notify_all();
 	if (usd->curl_thread.joinable()) {

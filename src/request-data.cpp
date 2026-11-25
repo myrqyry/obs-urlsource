@@ -1,6 +1,8 @@
 #include <inja/inja.hpp>
 
 #include "request-data.h"
+#include "http-policy.h"
+#include <memory>
 #include "plugin-support.h"
 #include "parsers/parsers.h"
 #include "string-util.h"
@@ -32,16 +34,13 @@ static const std::string USER_AGENT = std::string(PLUGIN_NAME) + "/" + std::stri
 
 std::size_t writeFunctionStdString(void *ptr, std::size_t size, size_t nmemb, std::string *data)
 {
-	data->append(static_cast<char *>(ptr), size * nmemb);
-	return size * nmemb;
+	return urlsource::appendBounded(*data, ptr, size, nmemb);
 }
 
 std::size_t writeFunctionUint8Vector(void *ptr, std::size_t size, size_t nmemb,
 				     std::vector<uint8_t> *data)
 {
-	data->insert(data->end(), static_cast<uint8_t *>(ptr),
-		     static_cast<uint8_t *>(ptr) + size * nmemb);
-	return size * nmemb;
+	return urlsource::appendBounded(*data, ptr, size, nmemb);
 }
 
 bool hasOnlyValidURLCharacters(const std::string &url)
@@ -302,7 +301,7 @@ void prepare_inja_env(inja::Environment *env, url_source_request_data *request_d
 }
 
 request_data_handler_response http_request_handler(url_source_request_data *request_data,
-						   request_data_handler_response &response)
+						   request_data_handler_response &response, const std::atomic<bool> *running)
 {
 	// Build the request with libcurl
 	CURL *curl = curl_easy_init();
@@ -313,6 +312,9 @@ request_data_handler_response http_request_handler(url_source_request_data *requ
 		response.status_code = URL_SOURCE_REQUEST_STANDARD_ERROR_CODE;
 		return response;
 	}
+	std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> guard(curl, curl_easy_cleanup);
+	std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headerGuard(nullptr, curl_slist_free_all);
+	urlsource::applyHttpPolicy(curl, running);
 	curl_easy_setopt(curl, CURLOPT_USERAGENT, USER_AGENT.c_str());
 	if (request_data->fail_on_http_error) {
 		curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
@@ -337,7 +339,15 @@ request_data_handler_response http_request_handler(url_source_request_data *requ
 		struct curl_slist *headers = NULL;
 		for (auto header : request_data->headers) {
 			std::string header_string = header.first + ": " + header.second;
-			headers = curl_slist_append(headers, header_string.c_str());
+			auto *next = curl_slist_append(headers, header_string.c_str());
+			if (!next) {
+				response.status_code = URL_SOURCE_REQUEST_STANDARD_ERROR_CODE;
+				response.error_message = "Cannot allocate HTTP headers";
+				return response;
+			}
+			headerGuard.release();
+			headerGuard.reset(next);
+			headers = next;
 		}
 		curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
 	}
@@ -347,7 +357,6 @@ request_data_handler_response http_request_handler(url_source_request_data *requ
 	prepare_inja_env(&env, request_data, response, json);
 
 	if (response.status_code != URL_SOURCE_REQUEST_SUCCESS) {
-		curl_easy_cleanup(curl);
 		return response;
 	}
 
@@ -371,7 +380,7 @@ request_data_handler_response http_request_handler(url_source_request_data *requ
 
 	// validate the url
 	if (!hasOnlyValidURLCharacters(url)) {
-		obs_log(LOG_INFO, "URL '%s' is invalid", url.c_str());
+		obs_log(LOG_INFO, "HTTP URL is invalid");
 		// Return an error response
 		response.error_message = "URL is invalid";
 		response.status_code = URL_SOURCE_REQUEST_STANDARD_ERROR_CODE;
@@ -407,9 +416,7 @@ request_data_handler_response http_request_handler(url_source_request_data *requ
 		curl_easy_setopt(curl, CURLOPT_SSLKEYPASSWD,
 				 request_data->ssl_client_key_pass.c_str());
 	}
-	if (!request_data->ssl_verify_peer) {
-		curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-	}
+	// HTTP certificate and host verification are mandatory in this fork.
 
 	std::map<std::string, std::string> headers;
 	curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_callback);
@@ -419,19 +426,14 @@ request_data_handler_response http_request_handler(url_source_request_data *requ
 	CURLcode code = curl_easy_perform(curl);
 	long http_code = 0;
 	curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
-	curl_easy_cleanup(curl);
 
-	response.body = responseBody;
-	response.body_bytes = responseBodyUint8;
+	response.body = std::move(responseBody);
+	response.body_bytes = std::move(responseBodyUint8);
 	response.headers = headers;
 	response.http_status_code = http_code;
 
 	if (code != CURLE_OK) {
-		obs_log(LOG_WARNING, "Failed to send request to '%s': %s", url.c_str(),
-			curl_easy_strerror(code));
-		if (responseBody.size() > 0) {
-			obs_log(LOG_WARNING, "Response body: %s", responseBody.c_str());
-		}
+		obs_log(LOG_WARNING, "HTTP request failed: %s", curl_easy_strerror(code));
 		// Return a formatted error response with the message and the HTTP status code
 		response.error_message = std::string(curl_easy_strerror(code)) + " (" +
 					 std::to_string(http_code) + ")";
@@ -445,7 +447,7 @@ request_data_handler_response http_request_handler(url_source_request_data *requ
 	return response;
 }
 
-struct request_data_handler_response request_data_handler(url_source_request_data *request_data)
+struct request_data_handler_response request_data_handler(url_source_request_data *request_data, const std::atomic<bool> *running)
 {
 	struct request_data_handler_response response;
 
@@ -484,7 +486,7 @@ struct request_data_handler_response request_data_handler(url_source_request_dat
 			response = websocket_request_handler(request_data);
 		} else {
 			// This is an HTTP request
-			response = http_request_handler(request_data, response);
+			response = http_request_handler(request_data, response, running);
 		}
 
 		if (response.status_code != URL_SOURCE_REQUEST_SUCCESS) {
@@ -742,6 +744,7 @@ std::vector<uint8_t> fetch_image(std::string url, std::string &mime_type)
 		std::vector<uint8_t> responseFail;
 		return responseFail;
 	}
+	urlsource::applyHttpPolicy(curl);
 	CURLcode code;
 	curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
 	curl_easy_setopt(curl, CURLOPT_USERAGENT, USER_AGENT.c_str());
@@ -770,7 +773,7 @@ std::vector<uint8_t> fetch_image(std::string url, std::string &mime_type)
 		std::vector<uint8_t> responseFail;
 		return responseFail;
 	}
-	mime_type = std::string(ct);
+	mime_type = ct ? std::string(ct) : "application/octet-stream";
 
 	curl_easy_cleanup(curl);
 

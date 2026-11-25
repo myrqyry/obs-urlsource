@@ -173,3 +173,51 @@ Use the CI scripts again, for example:
 ```
 
 The build should exist in the `./release` folder off the root. You can manually install the files in the OBS directory.
+
+
+## Data Source development branch
+
+This local development branch preserves URL/API Source's original GPL license,
+module identity (`obs-urlsource`, source type `url_source`), upstream history
+and existing input/output mappings. It is based on upstream 0.4.0
+(commit 3c6f53a).
+
+### HTTP transport hardening
+
+HTTP(S) requests and HTTP(S) image downloads require TLS peer and hostname
+verification for HTTPS, including previously saved configurations. Use a
+trusted CA for private HTTPS servers. The verify-peer checkbox is informational.
+HTTP remains available, including loopback APIs; credentials over plain HTTP
+are not encrypted. HTTP requests cannot use other cURL protocols or follow
+redirects. Connect timeout is 5 seconds and total transfer timeout 30 seconds.
+HTTP response and image-download bodies are limited to 32 MiB before parsing.
+The main HTTP polling worker cancels in-flight transfers on source stop,
+discards stopped results, and wakes promptly from its timer. Request headers
+and cURL handles are released on early returns. HTTP failures no longer log
+the complete URL or response body through the transport error path.
+
+This is not a complete security audit: WebSocket transport, template and
+parser resource usage, explicit local-file reads, image decoding, credential
+storage, auxiliary download cancellation and settings/worker synchronization
+still need review. The fork does not impose a local-only network restriction.
+No shared-data provider API is available yet.
+
+### Linux development and tests
+
+```sh
+git submodule update --init --recursive
+cmake -S . -B build-local -G Ninja -DENABLE_FRONTEND_API=ON -DENABLE_QT=ON -DUSE_SYSTEM_CURL=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build-local -j3
+python3 tests/run-http-policy-test.py
+```
+
+The policy test compiles against system libcurl and runs against disposable
+loopback HTTP and self-signed HTTPS servers. Tests include success, response
+limits, overflow, timeout, cancellation, unsupported protocols and untrusted
+TLS. The native OBS smoke fixture is in tests/http-native-probe.cpp and
+tests/http-native-server.py. Build the probe against libobs, obs-frontend-api
+and Qt6 Widgets; run alongside the fork only in a disposable OBS profile,
+with URLSOURCE_TEST_ROOT pointing to the fixture server directory. The probe
+creates a loopback JSON source with a file mapping and removes a source during
+a deliberately stalled request. Check URLPROBE log lines and exit status.
+Linux OBS 32.2.0 verified; other platforms are not qualified.

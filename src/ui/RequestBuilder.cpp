@@ -323,7 +323,9 @@ RequestBuilder::RequestBuilder(url_source_request_data *request_data,
 	ui->sslKeyFileLineEdit->setText(QString::fromStdString(request_data->ssl_client_key_file));
 	ui->sslKeyPasswordLineEdit->setText(
 		QString::fromStdString(request_data->ssl_client_key_pass));
-	ui->verifyPeerCheckBox->setChecked(request_data->ssl_verify_peer);
+	ui->verifyPeerCheckBox->setChecked(true);
+	ui->verifyPeerCheckBox->setEnabled(false);
+	ui->verifyPeerCheckBox->setToolTip(tr("HTTP certificate verification is required."));
 
 	// SSL certificate file dialog
 	connect(ui->sslCertFileButton, &QPushButton::clicked, this, [=]() {
@@ -351,7 +353,7 @@ RequestBuilder::RequestBuilder(url_source_request_data *request_data,
 		this->adjustSize();
 	});
 	if (request_data->ssl_client_cert_file != "" || request_data->ssl_client_key_file != "" ||
-	    request_data->ssl_client_key_pass != "" || request_data->ssl_verify_peer) {
+	    request_data->ssl_client_key_pass != "") {
 		ui->sslOptionsCheckbox->setChecked(true);
 	}
 	ui->sslOptionsGroup->setVisible(ui->sslOptionsCheckbox->isChecked());
