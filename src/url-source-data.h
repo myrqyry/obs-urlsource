@@ -16,6 +16,7 @@
 struct url_source_data {
     obs_source_t *source = nullptr;
     obs_source_frame frame{};
+    std::string uuid;
     urlsource::WorkerState worker;
     std::thread curl_thread;
 };

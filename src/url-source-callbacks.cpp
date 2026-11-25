@@ -219,9 +219,9 @@ void output_with_mapping(const request_data_handler_response &response, url_sour
 
 	// if there are no mappings - log
 	if (mappings.empty()) {
-		// if there are no mappings - log
-		obs_log(LOG_WARNING, "No mappings found");
-		return;
+        if(!config.share)obs_log(LOG_WARNING,"No mappings found");
+        if(epoch->running)obs_source_output_video(usd->source,nullptr);
+        return;
 	}
 
 	bool any_internal_rendering = false;

@@ -197,7 +197,7 @@ and cURL handles are released on early returns. HTTP failures no longer log
 the complete URL or response body through the transport error path.
 
 This is not a complete security audit: WebSocket TLS support, template and parser resource usage, explicit local-file reads, image decoding, credential storage, auxiliary download cancellation and dynamic source input capture still need review. The fork does not impose a local-only network restriction.
-No shared-data provider API is available yet.
+The optional shared-data provider ABI is described below.
 
 ### Linux development and tests
 
@@ -269,3 +269,93 @@ switches away from a stalled WebSocket exchange, checks that every socket
 closes, then exercises the actual Request Builder success/cancel UI.
 No production scene or profile is used. The native test asserts its log
 checks and process exit status, and preserves the evidence directory.
+
+
+### Shared parsed data (optional provider ABI v1)
+
+In URL Source properties, enable **Share parsed data with OBS plugins** to
+make the latest parsed result available to other native plugins inside the
+same OBS process. Sharing defaults to off, including on existing sources.
+It does not expose request configuration, credentials, headers or transport
+metadata. However, selected response data itself may be sensitive: enable
+sharing only for values intended for other installed plugins. This is
+cooperative in-process access, not an isolation or permissions boundary.
+
+To use a source solely as a data provider, remove all output mappings and
+enable sharing. It does not render a frame in that configuration. Enable
+Run while not visible if the provider must keep polling while inactive.
+Consumers do not activate the source or schedule requests.
+
+**Consumer contract:** copy the C-compatible header
+[`src/snapshot-api.h`](src/snapshot-api.h). Resolve the optional symbol
+`urlsource_snapshot_v1` from the already loaded `obs-urlsource` module
+using OBS's module/library APIs. Use the OBS source UUID (not the mutable
+display name) to select a provider. No link-time dependency is required.
+Example, from a C++ OBS consumer:
+
+```cpp
+#include "snapshot-api.h"
+#include <obs-module.h>
+#include <util/platform.h>
+#include <vector>
+
+// Call only while the provider is loaded; missing provider is normal.
+auto *module = obs_get_module("obs-urlsource");
+auto snapshot = module ? reinterpret_cast<urlsource_snapshot_v1_fn>(
+    os_dlsym(obs_get_module_lib(module), "urlsource_snapshot_v1")) : nullptr;
+if (snapshot) {
+    std::vector<char> data(URLSOURCE_SNAPSHOT_MAX_BYTES + 1);
+    uint64_t sequence = 0, ageMs = 0;
+    const size_t n = snapshot(sourceUuid, data.data(), data.size(),
+                              &sequence, &ageMs);
+    if (n && n <= data.size() && ageMs < 5000) {
+        // Parse data.data() as JSON. Use sequence to detect new results.
+    }
+}
+```
+
+The call is thread-safe, copies into caller-owned memory, and never fetches
+or waits for network I/O. Return value includes the terminating NUL; zero
+means unavailable, and an undersized or null buffer returns the required
+size without a partial write. Optional sequence and age (monotonic
+milliseconds) refer to that same snapshot. A size query and a later copy
+can see different snapshots; check the returned size again. Sequence
+increases on publication, is scoped to the live source instance, and may
+reset if the source is destroyed and recreated.
+
+Payload is JSON, limited to 256 KiB (excluding NUL); oversized data is
+unavailable rather than truncated. A JSON Pointer selection preserves
+JSON types; JSON with no selector or postprocessing exposes the entire
+parsed JSON value. JSONPath, regex and other textual parsers expose their
+selected strings (or an array of strings when multiple results are
+selected). Key-value data without postprocessing exposes an object with
+string values. With postprocessing the snapshot uses the resulting
+parsed strings. Binary image/audio responses are not exported by v1.
+An empty selection may be an empty array, not the raw response. JSON null
+is a valid result distinct from unavailable. The API never includes a
+separate copy of an unselected response body.
+
+When OBS applies a changed configuration, disables sharing, deactivates
+a non-background source, or removes/destroys the source, the old snapshot
+is invalidated. Failed requests, unsupported binary results and oversize
+results also invalidate it; benign input skips keep the last successful
+snapshot with increasing age. Consumers should enforce their own age
+limit and avoid treating unavailable as a zero value. A data snapshot is not confirmation that an existing output mapping succeeded. Already dispatched mappings cannot be undone.
+
+This shares one provider's result among consumers; it does not merge
+identical requests across multiple URL Sources, or add subscriptions,
+credentials storage, or new network services. No actual HyperShader,
+Timeline or Aftermarket consumer is included yet.
+
+Tests:
+
+```sh
+c++ -std=c++17 -pthread -Isrc tests/snapshot-test.cpp -o /tmp/urlsource-snapshot-test
+/tmp/urlsource-snapshot-test
+bash tests/run-snapshot-native-test.sh
+```
+
+The native probe is a separately compiled OBS module which resolves the
+symbol dynamically, uses concurrent readers, verifies the UUID through a
+rename, checks selected JSON types, short-buffer behavior, freshness,
+invalidation and removal, and counts requests at a disposable local server.

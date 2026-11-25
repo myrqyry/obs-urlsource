@@ -326,7 +326,7 @@ request_data_handler_response http_request_handler(url_source_request_data *requ
 	// if the request is for textual data write to string
 	if (request_data->output_type == "JSON" || request_data->output_type == "XML (XPath)" ||
 	    request_data->output_type == "XML (XQuery)" || request_data->output_type == "HTML" ||
-	    request_data->output_type == "Text") {
+	    request_data->output_type == "Text" || request_data->output_type == "Key-Value") {
 		curl_easy_setopt(curl, CURLOPT_WRITEDATA, &responseBody);
 		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeFunctionStdString);
 	} else {

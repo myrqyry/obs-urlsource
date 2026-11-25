@@ -23,6 +23,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "plugin-support.h"
 #include "url-source.h"
 #include "url-source-data.h"
+#include "snapshot-registry.h"
 #include "url-source-thread.h"
 #include "url-source-callbacks.h"
 #include "obs-source-util.h"
@@ -48,10 +49,19 @@ const char *url_source_name(void *unused)
 	return "URL Source";
 }
 
+static void source_removed(void *data,calldata_t *)
+{
+    auto *usd=static_cast<url_source_data*>(data);
+    urlsource::unregisterSnapshot(usd->uuid,&usd->worker);
+    usd->worker.stop();
+}
+
 void url_source_destroy(void *data)
 {
 	struct url_source_data *usd = reinterpret_cast<struct url_source_data *>(data);
 
+	signal_handler_disconnect(obs_source_get_signal_handler(usd->source),"remove",source_removed,usd);
+	urlsource::unregisterSnapshot(usd->uuid,&usd->worker);
 	stop_and_join_curl_thread(usd);
 
 	if (usd->frame.data[0] != nullptr) {
@@ -84,6 +94,7 @@ static urlsource::WorkerConfig read_worker_config(obs_data_t *settings)
     config.background=obs_data_get_bool(settings,"run_while_not_visible");
     config.image=obs_data_get_bool(settings,"is_image_url");
     config.captions=obs_data_get_bool(settings,"send_to_stream");
+    config.share=obs_data_get_bool(settings,"share_parsed_data");
     return config;
 }
 
@@ -91,12 +102,16 @@ void *url_source_create(obs_data_t *settings, obs_source_t *source)
 {
     auto *usd=new (bzalloc(sizeof(url_source_data))) url_source_data();
     usd->source=source;
+    if(const auto *uuid=obs_source_get_uuid(source))usd->uuid=uuid;
     usd->frame.format=VIDEO_FORMAT_BGRA;
     usd->worker.configure(read_worker_config(settings));
     usd->worker.setActive(obs_source_active(source));
     try {
+        urlsource::registerSnapshot(usd->uuid,&usd->worker);
         usd->curl_thread=std::thread(curl_loop,usd);
+        signal_handler_connect(obs_source_get_signal_handler(source),"remove",source_removed,usd);
     }catch(...){
+        urlsource::unregisterSnapshot(usd->uuid,&usd->worker);
         usd->~url_source_data();bfree(usd);return nullptr;
     }
     return usd;
@@ -136,6 +151,7 @@ void url_source_defaults(obs_data_t *s)
 	// obs_data_set_default_bool(s, "unhide_output_source", false);
 
 	obs_data_set_default_bool(s, "send_to_stream", false);
+	obs_data_set_default_bool(s,"share_parsed_data",false);
 
 	// Default update timer setting in milliseconds
 	obs_data_set_default_int(s, "update_timer", 1000);
@@ -228,6 +244,8 @@ obs_properties_t *url_source_properties(void *data)
 	obs_properties_add_bool(ppts, "run_while_not_visible", MT_("run_while_not_visible"));
 
 	obs_properties_add_bool(ppts, "send_to_stream", MT_("send_output_to_stream"));
+    auto *share=obs_properties_add_bool(ppts,"share_parsed_data",MT_("share_parsed_data"));
+    obs_property_set_long_description(share,MT_("share_parsed_data_description"));
 
 	// Is Image URL boolean checkbox
 	obs_properties_add_bool(ppts, "is_image_url", MT_("output_is_image_url"));

@@ -86,6 +86,7 @@ target_sources(
     src/url-source-callbacks.cpp
     src/url-source-info.c
     src/url-source-thread.cpp
+    src/snapshot-registry.cpp
     src/url-source.cpp
 )
 add_subdirectory(src/parsers)
