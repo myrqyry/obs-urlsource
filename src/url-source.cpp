@@ -39,8 +39,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <chrono>
 #include <memory>
 #include <regex>
+#include <algorithm>
 
-url_source_data::url_source_data() : output_mapping_mutex(), curl_mutex(), curl_thread_cv() {}
 
 const char *url_source_name(void *unused)
 {
@@ -59,6 +59,7 @@ void url_source_destroy(void *data)
 		usd->frame.data[0] = nullptr;
 	}
 
+	usd->~url_source_data();
 	bfree(usd);
 }
 
@@ -73,65 +74,38 @@ void save_request_info_on_settings(obs_data_t *settings,
 	obs_data_set_string(settings, "url", request_data->url.c_str());
 }
 
+static urlsource::WorkerConfig read_worker_config(obs_data_t *settings)
+{
+    urlsource::WorkerConfig config;
+    config.request=obs_data_get_string(settings,"request_data");
+    config.mapping=obs_data_get_string(settings,"output_mapping_data");
+    config.intervalMs=static_cast<uint32_t>(std::clamp<long long>(obs_data_get_int(settings,"update_timer"),100,1000000));
+    config.renderWidth=static_cast<uint32_t>(std::clamp<long long>(obs_data_get_int(settings,"render_width"),100,10000));
+    config.background=obs_data_get_bool(settings,"run_while_not_visible");
+    config.image=obs_data_get_bool(settings,"is_image_url");
+    config.captions=obs_data_get_bool(settings,"send_to_stream");
+    return config;
+}
+
 void *url_source_create(obs_data_t *settings, obs_source_t *source)
 {
-	void *p = bzalloc(sizeof(struct url_source_data));
-	struct url_source_data *usd = new (p) url_source_data();
-	usd->source = source;
-	usd->request_data = url_source_request_data();
-
-	usd->frame.data[0] = nullptr;
-	usd->frame.format = VIDEO_FORMAT_BGRA;
-
-	// get request data from settings
-	std::string serialized_request_data = obs_data_get_string(settings, "request_data");
-	if (serialized_request_data.empty()) {
-		// Default request data
-		usd->request_data.url = std::string("https://catfact.ninja/fact");
-		usd->request_data.url_or_file = std::string("url");
-		usd->request_data.method = std::string("GET");
-		usd->request_data.output_type = std::string("json");
-		usd->request_data.output_json_path = std::string("/fact");
-
-		save_request_info_on_settings(settings, &(usd->request_data));
-	} else {
-		// Unserialize request data
-		usd->request_data = unserialize_request_data(serialized_request_data);
-	}
-
-	usd->output_mapping_data = deserialize_output_mapping_data(
-		obs_data_get_string(settings, "output_mapping_data"));
-	usd->request_data.source_name = std::string(obs_source_get_name(source));
-	usd->update_timer_ms = (uint32_t)obs_data_get_int(settings, "update_timer");
-	usd->run_while_not_visible = obs_data_get_bool(settings, "run_while_not_visible");
-	usd->output_is_image_url = obs_data_get_bool(settings, "is_image_url");
-	usd->send_to_stream = obs_data_get_bool(settings, "send_to_stream");
-
-	if (obs_source_active(source) && obs_source_showing(source)) {
-		// start the thread
-		usd->curl_thread_run = true;
-		std::thread new_curl_thread(curl_loop, usd);
-		usd->curl_thread.swap(new_curl_thread);
-	} else {
-		// thread should not be running
-		usd->curl_thread_run = false;
-	}
-
-	return usd;
+    auto *usd=new (bzalloc(sizeof(url_source_data))) url_source_data();
+    usd->source=source;
+    usd->frame.format=VIDEO_FORMAT_BGRA;
+    usd->worker.configure(read_worker_config(settings));
+    usd->worker.setActive(obs_source_active(source));
+    try {
+        usd->curl_thread=std::thread(curl_loop,usd);
+    }catch(...){
+        usd->~url_source_data();bfree(usd);return nullptr;
+    }
+    return usd;
 }
 
 void url_source_update(void *data, obs_data_t *settings)
 {
-	struct url_source_data *usd = reinterpret_cast<struct url_source_data *>(data);
-	// Update the request data from the settings
-	usd->update_timer_ms = (uint32_t)obs_data_get_int(settings, "update_timer");
-	usd->run_while_not_visible = obs_data_get_bool(settings, "run_while_not_visible");
-	usd->output_is_image_url = obs_data_get_bool(settings, "is_image_url");
-	usd->send_to_stream = obs_data_get_bool(settings, "send_to_stream");
-	usd->render_width = (uint32_t)obs_data_get_int(settings, "render_width");
-	usd->output_mapping_data = deserialize_output_mapping_data(
-		obs_data_get_string(settings, "output_mapping_data"));
-	usd->request_data = unserialize_request_data(obs_data_get_string(settings, "request_data"));
+    if(auto *usd=static_cast<url_source_data*>(data))
+        usd->worker.configure(read_worker_config(settings));
 }
 
 void url_source_defaults(obs_data_t *s)
@@ -185,59 +159,47 @@ void url_source_defaults(obs_data_t *s)
 
 bool setup_request_button_click(obs_properties_t *, obs_property_t *, void *button_data)
 {
-	struct url_source_data *button_usd =
-		reinterpret_cast<struct url_source_data *>(button_data);
-	// Open the Request Builder dialog
-	std::unique_ptr<RequestBuilder> builder(new RequestBuilder(
-		&(button_usd->request_data),
-		[button_usd]() {
-			// Update the request data from the settings
-			obs_data_t *settings = obs_source_get_settings(button_usd->source);
-			save_request_info_on_settings(settings, &(button_usd->request_data));
-		},
-		(QWidget *)obs_frontend_get_main_window()));
-	builder->exec();
-	return true;
+    auto *usd=static_cast<url_source_data*>(button_data);
+    if(!usd)return false;
+    std::unique_ptr<obs_source_t,decltype(&obs_source_release)> source(obs_source_get_ref(usd->source),obs_source_release);
+    if(!source)return false;
+    auto *settings=obs_source_get_settings(source.get());
+    if(!settings)return false;
+    auto draft=unserialize_request_data(obs_data_get_string(settings,"request_data"));
+    obs_data_release(settings);
+    draft.source_name=obs_source_get_name(source.get());
+    RequestBuilder builder(&draft,[&]{
+        if(obs_source_removed(source.get()))return;
+        auto *s=obs_source_get_settings(source.get());
+        if(!s)return;
+        save_request_info_on_settings(s,&draft);
+        obs_source_update(source.get(),s);
+        obs_data_release(s);
+    },static_cast<QWidget*>(obs_frontend_get_main_window()));
+    builder.exec();
+    return true;
 }
 
-bool output_mapping_and_template_button_click(obs_properties_t *, obs_property_t *,
-					      void *button_data)
+bool output_mapping_and_template_button_click(obs_properties_t *, obs_property_t *, void *button_data)
 {
-	struct url_source_data *button_usd =
-		reinterpret_cast<struct url_source_data *>(button_data);
-	// Open the Output Mapping dialog
-	std::unique_ptr<OutputMapping> output_mapping(new OutputMapping(
-		button_usd->output_mapping_data,
-		[button_usd](const output_mapping_data &new_mapping_data) {
-			if (button_usd->source == nullptr) {
-				obs_log(LOG_ERROR, "Source is null");
-				return;
-			}
-
-			// Update the output mapping data from the settings
-			obs_data_t *settings = obs_source_get_settings(button_usd->source);
-			if (settings == nullptr) {
-				obs_log(LOG_ERROR, "Failed to get settings for source");
-				return;
-			}
-
-			std::string serialized_mapping_data =
-				serialize_output_mapping_data(new_mapping_data);
-			obs_data_set_string(settings, "output_mapping_data",
-					    serialized_mapping_data.c_str());
-
-			{
-				// lock the mapping data mutex
-				std::unique_lock<std::mutex> lock(button_usd->output_mapping_mutex);
-				button_usd->output_mapping_data = new_mapping_data;
-			}
-
-			obs_source_update(button_usd->source, settings);
-			obs_data_release(settings);
-		},
-		(QWidget *)obs_frontend_get_main_window()));
-	output_mapping->exec();
-	return true;
+    auto *usd=static_cast<url_source_data*>(button_data);
+    if(!usd)return false;
+    std::unique_ptr<obs_source_t,decltype(&obs_source_release)> source(obs_source_get_ref(usd->source),obs_source_release);
+    if(!source)return false;
+    auto *settings=obs_source_get_settings(source.get());
+    if(!settings)return false;
+    auto draft=deserialize_output_mapping_data(obs_data_get_string(settings,"output_mapping_data"));
+    obs_data_release(settings);
+    OutputMapping mapping(draft,[&](const output_mapping_data &value){
+        if(obs_source_removed(source.get()))return;
+        auto *s=obs_source_get_settings(source.get());
+        if(!s)return;
+        obs_data_set_string(s,"output_mapping_data",serialize_output_mapping_data(value).c_str());
+        obs_source_update(source.get(),s);
+        obs_data_release(s);
+    },static_cast<QWidget*>(obs_frontend_get_main_window()));
+    mapping.exec();
+    return true;
 }
 
 obs_properties_t *url_source_properties(void *data)
@@ -283,27 +245,10 @@ obs_properties_t *url_source_properties(void *data)
 
 void url_source_activate(void *data)
 {
-	if (data == nullptr) {
-		return;
-	}
-	struct url_source_data *usd = reinterpret_cast<struct url_source_data *>(data);
-	if (usd == nullptr) {
-		return;
-	}
-	if (usd->curl_thread_run) {
-		// Thread is already running
-		return;
-	}
-	usd->curl_thread_run = true;
-	std::thread new_curl_thread(curl_loop, usd);
-	usd->curl_thread.swap(new_curl_thread);
+    if(auto *usd=static_cast<url_source_data*>(data))usd->worker.setActive(true);
 }
 
 void url_source_deactivate(void *data)
 {
-	struct url_source_data *usd = reinterpret_cast<struct url_source_data *>(data);
-	if (!usd->run_while_not_visible) {
-		// Stop the thread
-		stop_and_join_curl_thread(usd);
-	}
+    if(auto *usd=static_cast<url_source_data*>(data))usd->worker.setActive(false);
 }

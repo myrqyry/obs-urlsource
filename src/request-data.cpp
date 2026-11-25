@@ -483,7 +483,7 @@ struct request_data_handler_response request_data_handler(url_source_request_dat
 		// This is a URL request
 		if (request_data->method == "WebSocket") {
 			// This is a websocket request
-			response = websocket_request_handler(request_data);
+			response = websocket_request_handler(request_data, running);
 		} else {
 			// This is an HTTP request
 			response = http_request_handler(request_data, response, running);

@@ -35,7 +35,7 @@ struct input_data {
 	std::string resize_method;
 	std::string last_obs_text_source_value;
 	std::string aggregate_to_empty_buffer;
-	uint64_t agg_buffer_begin_ts;
+	uint64_t agg_buffer_begin_ts = 0;
 };
 
 typedef std::vector<input_data> inputs_data;

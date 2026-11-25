@@ -8,8 +8,10 @@
 #include <inja/inja.hpp>
 
 #include "request-data.h"
+#include "worker-state.h"
 
 void output_with_mapping(const request_data_handler_response &response,
-			 struct url_source_data *usd);
+			 struct url_source_data *usd, const url_source_request_data &request,
+                         const output_mapping_data &mappings, const urlsource::WorkerState::Epoch &epoch);
 
 #endif

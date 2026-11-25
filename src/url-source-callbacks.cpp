@@ -134,10 +134,9 @@ try {
 }
 
 void render_internal(const std::string &text, struct url_source_data *usd,
-		     const output_mapping &mapping)
+		     const output_mapping &mapping, uint32_t width)
 {
 	uint8_t *renderBuffer = nullptr;
-	uint32_t width = usd->render_width;
 	uint32_t height = 0;
 
 	// render the text with QTextDocument
@@ -211,15 +210,12 @@ void save_text_to_file(const std::string &text, const std::string &file_path)
 	file.close();
 }
 
-void output_with_mapping(const request_data_handler_response &response, struct url_source_data *usd)
+void output_with_mapping(const request_data_handler_response &response, url_source_data *usd,
+                         const url_source_request_data &request, const output_mapping_data &mappingData,
+                         const urlsource::WorkerState::Epoch &epoch)
 {
-	std::vector<output_mapping> mappings;
-
-	{
-		// lock the mapping mutex to get a local copy of the mappings
-		std::unique_lock<std::mutex> lock(usd->output_mapping_mutex);
-		mappings = usd->output_mapping_data.mappings;
-	}
+    const auto &mappings=mappingData.mappings;
+    const auto &config=epoch->config;
 
 	// if there are no mappings - log
 	if (mappings.empty()) {
@@ -231,7 +227,8 @@ void output_with_mapping(const request_data_handler_response &response, struct u
 	bool any_internal_rendering = false;
 	// iterate over the mappings and output the text with each one
 	for (const auto &mapping : mappings) {
-		if (usd->request_data.output_type == "Audio (data)") {
+        if(!epoch->running)return;
+		if (request.output_type == "Audio (data)") {
 			if (!is_valid_output_source_name(mapping.output_source.c_str())) {
 				obs_log(LOG_ERROR, "Must select an output source for audio output");
 			} else {
@@ -240,10 +237,11 @@ void output_with_mapping(const request_data_handler_response &response, struct u
 			continue;
 		}
 
-		std::string text = prepare_text_from_template(mapping, response, usd->request_data,
-							      usd->output_is_image_url);
+		std::string text = prepare_text_from_template(mapping, response, request,
+							      config.image);
 
-		if (usd->send_to_stream && !usd->output_is_image_url) {
+		if(!epoch->running)return;
+        if (config.captions && !config.image) {
 			// Send the output to the current stream as caption, if it's not an image and a stream is open
 			obs_output_t *streaming_output = obs_frontend_get_streaming_output();
 			if (streaming_output) {
@@ -276,12 +274,12 @@ void output_with_mapping(const request_data_handler_response &response, struct u
 			} else {
 				// render the text internally
 				any_internal_rendering = true;
-				render_internal(text, usd, mapping);
+				render_internal(text, usd, mapping, config.renderWidth);
 			}
 		} // end if not text source
 	}
 
-	if (!any_internal_rendering) {
+	if (epoch->running && !any_internal_rendering) {
 		// Send a null frame to hide the source
 		obs_source_output_video(usd->source, nullptr);
 	}

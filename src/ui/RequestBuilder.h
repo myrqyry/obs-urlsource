@@ -1,4 +1,6 @@
 #include <QtWidgets>
+#include <thread>
+#include <atomic>
 
 #include "request-data.h"
 #include "mapping-data.h"
@@ -14,6 +16,8 @@ public:
 		       // update handler lambda function
 		       std::function<void()> update_handler, QWidget *parent = nullptr);
 
+	~RequestBuilder() override;
+
 private slots:
 	void show_response_dialog(const request_data_handler_response &response);
 	void show_error_message(const std::string &error_message);
@@ -24,5 +28,7 @@ signals:
 
 private:
 	Ui::RequestBuilder *ui;
+	std::thread testThread;
+	std::atomic<bool> testRunning{false};
 	inputs_data inputs_data_;
 };

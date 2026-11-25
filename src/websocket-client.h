@@ -4,6 +4,6 @@
 #include "request-data.h"
 
 struct request_data_handler_response
-websocket_request_handler(url_source_request_data *request_data);
+websocket_request_handler(url_source_request_data *request_data, const std::atomic<bool> *running);
 
 #endif // WEBSOCKET_CLIENT_H

@@ -196,10 +196,7 @@ discards stopped results, and wakes promptly from its timer. Request headers
 and cURL handles are released on early returns. HTTP failures no longer log
 the complete URL or response body through the transport error path.
 
-This is not a complete security audit: WebSocket transport, template and
-parser resource usage, explicit local-file reads, image decoding, credential
-storage, auxiliary download cancellation and settings/worker synchronization
-still need review. The fork does not impose a local-only network restriction.
+This is not a complete security audit: WebSocket TLS support, template and parser resource usage, explicit local-file reads, image decoding, credential storage, auxiliary download cancellation and dynamic source input capture still need review. The fork does not impose a local-only network restriction.
 No shared-data provider API is available yet.
 
 ### Linux development and tests
@@ -221,3 +218,54 @@ with URLSOURCE_TEST_ROOT pointing to the fixture server directory. The probe
 creates a loopback JSON source with a file mapping and removes a source during
 a deliberately stalled request. Check URLPROBE log lines and exit status.
 Linux OBS 32.2.0 verified; other platforms are not qualified.
+
+
+### Source lifecycle and WebSocket sessions
+
+Each source has a worker which sleeps on a condition variable when inactive
+(unless background operation is explicitly enabled). Requests and mappings
+use an immutable settings generation. Real settings changes cancel the old
+generation and wake the worker; duplicate updates do not reset it. The
+request's mutable inputs, sequence counter and WebSocket session belong to
+the worker alone. Request Builder and Output Mapping edit private drafts.
+No worker mutex is held while applying OBS output mappings. A cancelled
+generation does not begin new output mappings after observing cancellation;
+actions already dispatched cannot be undone.
+
+The existing activation/deactivation callbacks determine whether the source
+runs in the foreground. This is OBS activity, not independent display or
+preview visibility tracking. Each source still owns one sleeping worker
+thread; cross-source scheduling/deduplication is not implemented. Changing
+configuration or deactivating a non-background source resets its request
+runtime, including the input aggregation history. Poll intervals are clamped
+to the supported 100–1,000,000 ms range; scheduling uses a monotonic clock.
+Malformed input/output mapping JSON does not crash the worker.
+
+WebSocket connections use scoped ownership, close on replacement or stop,
+reconnect after failure at the next configured poll, and cap messages at
+32 MiB. Connect/response waits are bounded at five seconds and check source
+cancellation every 50 ms. Teardown stops and joins the underlying Asio loop
+rather than waiting indefinitely for the peer's close handshake. The
+upstream non-TLS `ws://` transport is retained: `wss://` is not implemented,
+and request/reply semantics are not a general push-subscription API. No
+automatic retry of an individual side-effecting message is performed.
+The Request Builder's Test Request snapshots GUI settings before launching
+an owned worker; closing the dialog cancels and joins it. HTTP/WebSocket
+waits are interruptible, but file I/O, source capture, parsers and auxiliary
+image fetching still have their existing cancellation limitations.
+
+Additional tests (Linux, requires Python websockets and Xvfb for the native
+probe):
+
+```sh
+c++ -std=c++17 -pthread -Isrc tests/worker-state-test.cpp -o /tmp/urlsource-worker-test
+/tmp/urlsource-worker-test
+bash tests/run-worker-native-test.sh
+```
+
+The native test creates a fresh disposable OBS profile and loopback servers,
+changes a running source from stalled HTTP to successful HTTP to WebSocket,
+switches away from a stalled WebSocket exchange, checks that every socket
+closes, then exercises the actual Request Builder success/cancel UI.
+No production scene or profile is used. The native test asserts its log
+checks and process exit status, and preserves the evidence directory.

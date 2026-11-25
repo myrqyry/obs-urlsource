@@ -21,8 +21,11 @@ std::string serialize_output_mapping_data(const output_mapping_data &data)
 output_mapping_data deserialize_output_mapping_data(const std::string &data)
 {
 	output_mapping_data result;
-	nlohmann::json j = nlohmann::json::parse(data);
+	nlohmann::json j = nlohmann::json::parse(data, nullptr, false);
+	if (!j.is_array()) return result;
 	for (const auto &j_mapping : j) {
+		if (!j_mapping.is_object()) continue;
+		try {
 		output_mapping mapping;
 		mapping.name = j_mapping.value("name", "");
 		mapping.output_source = j_mapping.value("output_source", "");
@@ -31,6 +34,7 @@ output_mapping_data deserialize_output_mapping_data(const std::string &data)
 		mapping.unhide_output_source = j_mapping.value("unhide_output_source", false);
 		mapping.file_path = j_mapping.value("file_path", "");
 		result.mappings.push_back(mapping);
+		} catch (const nlohmann::json::exception &) { continue; }
 	}
 	return result;
 }
@@ -54,8 +58,11 @@ nlohmann::json serialize_input_mapping_data(const inputs_data &data)
 inputs_data deserialize_input_mapping_data(const std::string &data)
 {
 	inputs_data result;
-	nlohmann::json j = nlohmann::json::parse(data);
+	nlohmann::json j = nlohmann::json::parse(data, nullptr, false);
+	if (!j.is_array()) return result;
 	for (const auto &j_input : j) {
+		if (!j_input.is_object()) continue;
+		try {
 		input_data input;
 		input.source = j_input.value("source", "");
 		input.no_empty = j_input.value("no_empty", false);
@@ -64,6 +71,7 @@ inputs_data deserialize_input_mapping_data(const std::string &data)
 		input.agg_method = j_input.value("agg_method", -1);
 		input.resize_method = j_input.value("resize_method", "");
 		result.push_back(input);
+		} catch (const nlohmann::json::exception &) { continue; }
 	}
 	return result;
 }

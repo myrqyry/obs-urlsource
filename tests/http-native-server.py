@@ -1,8 +1,8 @@
 import http.server,sys,time,pathlib
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path=='/slow':
-            pathlib.Path(sys.argv[1],"slow-started").touch()
+        if self.path in ('/slow','/test-slow'):
+            pathlib.Path(sys.argv[1],self.path[1:]+"-started").touch()
             time.sleep(12)
         body=b'{"value":"verified data"}'
         try:

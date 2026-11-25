@@ -543,25 +543,21 @@ RequestBuilder::RequestBuilder(url_source_request_data *request_data,
 		ui->sendButton->setEnabled(false);
 		ui->sendButton->setText("Sending...");
 
-		// Create a thread to send the request to prevent the UI from hanging
-		std::thread request_data_handler_thread([this, saveSettingsToRequestData]() {
-			// Get an interim request_data struct with the current settings
-			url_source_request_data request_data_test;
-			saveSettingsToRequestData(&request_data_test);
-
-			obs_log(LOG_INFO, "Sending request to %s", request_data_test.url.c_str());
-
-			request_data_handler_response response =
-				request_data_handler(&request_data_test);
-
-			if (response.status_code != URL_SOURCE_REQUEST_SUCCESS) {
-				emit show_error_message_signal(response.error_message);
-			} else {
-				// Show the response dialog
-				emit show_response_dialog_signal(response);
-			}
-		});
-		request_data_handler_thread.detach();
+        // Read widgets only on the GUI thread. The owned test worker
+        // uses a private request and is cancelled/joined before destruction.
+        url_source_request_data draft;
+        saveSettingsToRequestData(&draft);
+        if(testThread.joinable())testThread.join();
+        testRunning=true;
+        testThread=std::thread([this,draft=std::move(draft)]() mutable {
+            request_data_handler_response response;
+            try{response=request_data_handler(&draft,&testRunning);}
+            catch(...){response.status_code=URL_SOURCE_REQUEST_STANDARD_ERROR_CODE;response.error_message="Test request failed";}
+            QMetaObject::invokeMethod(this,[this,response=std::move(response)]{
+                if(response.status_code!=URL_SOURCE_REQUEST_SUCCESS)show_error_message(response.error_message);
+                else show_response_dialog(response);
+            },Qt::QueuedConnection);
+        });
 	});
 
 	connect(ui->buttonBox, &QDialogButtonBox::rejected, this, [=]() {
@@ -579,6 +575,13 @@ RequestBuilder::RequestBuilder(url_source_request_data *request_data,
 	});
 
 	adjustSize();
+}
+
+RequestBuilder::~RequestBuilder()
+{
+    testRunning=false;
+    if(testThread.joinable())testThread.join();
+    delete ui;
 }
 
 void RequestBuilder::show_error_message(const std::string &error_message)
@@ -617,6 +620,7 @@ void RequestBuilder::show_response_dialog(const request_data_handler_response &r
 	requestGroupBox->setLayout(requestLayout);
 	QScrollArea *requestUrlScrollArea = new QScrollArea;
 	QLabel *requestUrlLabel = new QLabel(QString::fromStdString(response.request_url));
+	requestUrlLabel->setTextFormat(Qt::PlainText);
 	requestUrlScrollArea->setWidget(requestUrlLabel);
 	requestLayout->addWidget(requestUrlScrollArea);
 
@@ -634,6 +638,7 @@ void RequestBuilder::show_response_dialog(const request_data_handler_response &r
 			request_body = request_body.left(1000) + "...";
 		}
 		QLabel *requestLabel = new QLabel(request_body);
+		requestLabel->setTextFormat(Qt::PlainText);
 		// Wrap the text
 		requestLabel->setWordWrap(true);
 		// Set the label as the scroll area's widget

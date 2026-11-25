@@ -6,6 +6,7 @@
 #include <map>
 #include <chrono>
 #include <atomic>
+#include <memory>
 
 #include <nlohmann/json.hpp>
 
@@ -121,9 +122,7 @@ struct url_source_request_data {
 	std::string kv_delimiter;
 
 	// WebSocket-specific fields
-	bool is_websocket;
-	WebSocketClientWrapper *ws_client_wrapper;
-	bool ws_connected;
+	std::shared_ptr<WebSocketClientWrapper> ws_client_wrapper;
 
 	// default constructor
 	url_source_request_data()
@@ -151,9 +150,6 @@ struct url_source_request_data {
 		post_process_regex_is_replace = false;
 		post_process_regex_replace = std::string("");
 		kv_delimiter = std::string("=");
-		ws_client_wrapper = nullptr;
-		is_websocket = false;
-		ws_connected = false;
 	}
 };
 
