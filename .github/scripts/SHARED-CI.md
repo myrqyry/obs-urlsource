@@ -8,4 +8,4 @@ OBS GUI / WebSocket worker acceptance; the existing isolated
 run-worker-native-test.sh and run-snapshot-native-test.sh remain.
 Local installed OBS32.2.0 build, all three test gates and three-file
 module/locale/license archive verified. Hosted native SDK qualification
-pending; artifacts not uploaded during pilot.
+pending; verified binary test artifacts are enabled, without automatic releases.
