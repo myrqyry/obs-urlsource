@@ -16,7 +16,9 @@ if(XCODE)
   include(xcode)
 endif()
 
-include(buildspec)
+if(NOT URLSOURCE_EXTERNAL_SDK)
+  include(buildspec)
+endif()
 
 # Set default deployment target to 11.0 if not set and enable selection in GUI up to 13.0
 if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
