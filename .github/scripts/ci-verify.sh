@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
+# The shared workflow uses a non-recursive checkout. Restore pinned dependencies.
+git -C "$root" submodule update --init --recursive
+for dep in jsoncons inja; do
+  test -f "$root/vendor/$dep/CMakeLists.txt"
+done
 pin=e9eb704437e606721ee92d7d064c4b8168fd8f53
 engine="$RUNNER_TEMP/obs-ci-engine"
 git init -q "$engine"
