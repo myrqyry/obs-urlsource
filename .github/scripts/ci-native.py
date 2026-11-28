@@ -29,7 +29,7 @@ def stage(root, installed, payload, target, version):
                 raise ValueError("Staged OBS32/33 binaries differ")
             source_data = (legacy if version=="32.2.0" else modern)/"data"
         else:
-            original = installed/"bin/64bit"/(MODULE+".dll")
+            original = installed/"obs-plugins/64bit"/(MODULE+".dll")
             source_data = installed/"data/obs-plugins"/MODULE
         binary.parent.mkdir(parents=True)
         shutil.copy2(original,binary)

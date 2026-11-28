@@ -27,7 +27,7 @@ class Test(unittest.TestCase):
                         pairs=[(installed/module/(module+".dll"),installed/module/"data"),
                                (installed/(module+"_legacy")/"bin/64bit"/(module+".dll"),installed/(module+"_legacy")/"data")]
                     else:
-                        pairs=[(installed/"bin/64bit"/(module+".dll"),installed/"data/obs-plugins"/module)]
+                        pairs=[(installed/"obs-plugins/64bit"/(module+".dll"),installed/"data/obs-plugins"/module)]
                     for binary,data in pairs:
                         binary.parent.mkdir(parents=True,exist_ok=True)
                         binary.write_bytes(b"module")

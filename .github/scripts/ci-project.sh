@@ -10,7 +10,7 @@ ci_build(){
 ci_test(){
   python3 "$CI_ROOT/tests/run-http-policy-test.py"
   for name in worker-state snapshot; do
-    c++ -std=c++17 -pthread -I"$CI_ROOT/src" "$CI_ROOT/tests/$name-test.cpp" -o "$CI_WORK/$name"
+    c++ -std=c++17 -pthread -I"$CI_ROOT/src" -I"$CI_ROOT/vendor/nlohmann-json" "$CI_ROOT/tests/$name-test.cpp" -o "$CI_WORK/$name"
     "$CI_WORK/$name"
   done
 }
