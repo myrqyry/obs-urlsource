@@ -115,12 +115,12 @@ Check out our other plugins:
 If you like this work, which is given to you completely free of charge, please consider supporting it on GitHub: https://github.com/sponsors/royshil
 
 ## Download
-Check out the [latest releases](https://github.com/locaal-ai/obs-urlsource/releases) for downloads and install instructions.
+**This fork:** All eight platform/SDK jobs passed at source checkpoint `3c076ce` in the [verified Actions run](https://github.com/myrqyry/obs-urlsource/actions/runs/46088454412) (OBS 32.2.0 and 33.0.3; Linux x86_64, Windows x64, macOS Intel and Apple Silicon). The run produced eight downloadable test packages. Choose the package matching your installed OBS and architecture; CI artifacts are not tagged releases and may expire. The test packages contain the fork's hardening and shared data ABI. Upstream [releases](https://github.com/locaal-ai/obs-urlsource/releases) are separate and do not contain these changes.
 
 
 ## Building
 
-The plugin was built and tested on Mac OSX  (Intel & Apple silicon), Windows and Linux.
+Shared native CI compiles and packages Linux, Windows and macOS (Intel and Apple Silicon) against OBS 32.2.0 and 33.0.3. Local isolated OBS runtime checks exercised worker shutdown and shared snapshots on Linux; native interactive runtime acceptance on the other platforms is not established. See [shared qualification](.github/scripts/SHARED-CI.md).
 
 Start by cloning this repo to a directory of your choice.
 
@@ -175,9 +175,9 @@ Use the CI scripts again, for example:
 The build should exist in the `./release` folder off the root. You can manually install the files in the OBS directory.
 
 
-## Data Source development branch
+## This fork: Data Source and safer transport
 
-This local development branch preserves URL/API Source's original GPL license,
+The public fork preserves URL/API Source's original GPL license,
 module identity (`obs-urlsource`, source type `url_source`), upstream history
 and existing input/output mappings. It is based on upstream 0.4.0
 (commit 3c6f53a).
