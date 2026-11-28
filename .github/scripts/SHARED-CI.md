@@ -16,3 +16,13 @@ Windows/macOS use the pinned native SDK with the existing full plugin
 features and actual staged module/data/license verification.
 The six native layout fixtures pass locally; hosted build and actual
 native module load are separate qualifications. Binary uploads enabled.
+
+Shared CI preflight pilot: pin 8e15482 initializes pinned submodules in
+planning and build jobs, verifies the per-platform same-run engine, and
+opts into exact-fingerprint Linux SDK caching. The caller still owns the
+three Linux regression gates and platform-specific payload checks.
+Windows staging follows the actual template install path
+obs-plugins/64bit (not bin/64bit); the latter is the legacy package output.
+The standalone tests include the vendored JSON header path explicitly.
+The vendored JSON header has four whitespace-only literal-operator
+spelling corrections for newer Clang; warnings remain errors.
